@@ -1,6 +1,7 @@
 import { getWatchHistory, mergeHistory, type HistoryEntry } from "./history";
 import { getMyList, saveLocalEntries, type LocalEntry } from "./my-list";
 import { activeProfile, addProfile, baseKeyFor, getProfiles, keyForProfile, updateProfile } from "./profiles";
+import { markChanged } from "./sync-dirty";
 
 /**
  * A profile sent from a phone to its linked TV: Mi lista, the watch history and the progress
@@ -51,7 +52,10 @@ function writeProgress(profileId: string, progress: ProfileTransfer["progress"])
     const key = keyForProfile(base, profileId);
     try {
       const current = JSON.parse(localStorage.getItem(key) || "null");
-      if (!current || (value.updatedAt ?? 0) > (current.updatedAt ?? 0)) localStorage.setItem(key, JSON.stringify(value));
+      if (!current || (value.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
+        localStorage.setItem(key, JSON.stringify(value));
+        markChanged(key);
+      }
     } catch {}
   }
 }
@@ -67,6 +71,8 @@ export function createProfileFrom(data: ProfileTransfer): string | null {
     localStorage.setItem(keyForProfile(ENTRIES_KEY, profile.id), JSON.stringify(data.entries));
     localStorage.setItem(keyForProfile(HISTORY_KEY, profile.id), JSON.stringify(data.history));
   } catch {}
+  markChanged(keyForProfile(ENTRIES_KEY, profile.id));
+  markChanged(keyForProfile(HISTORY_KEY, profile.id));
   writeProgress(profile.id, data.progress);
   return profile.id;
 }

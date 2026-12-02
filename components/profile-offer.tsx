@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FocusContext, getCurrentFocusKey, setFocus, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { Smartphone } from "lucide-react";
-import { useAccount } from "@/lib/library/account";
 import { activeProfile, getProfiles, MAX_PROFILES } from "@/lib/library/profiles";
 import { createProfileFrom, mergeIntoActive, type ProfileTransfer } from "@/lib/library/profile-transfer";
 import { FocusButton } from "@/components/tv/focusable";
@@ -32,7 +31,6 @@ export function ProfileOfferDialog({
   onClose: (message?: string) => void;
 }) {
   const isTv = useIsTv();
-  const account = useAccount();
   const [busy, setBusy] = useState(false);
   const roomForOne = getProfiles().profiles.length < MAX_PROFILES;
   const current = activeProfile().name;
@@ -65,7 +63,7 @@ export function ProfileOfferDialog({
     run((data) => {
       const id = createProfileFrom(data);
       if (!id) return onClose("No caben más perfiles en esta TV.");
-      switchProfile(id, account);
+      switchProfile(id);
     });
 
   const merge = () =>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { markChanged } from "./sync-dirty";
 
 /**
  * Several people on one device (a family TV): each profile has its own copy of what the library
@@ -16,8 +17,8 @@ export interface Profile {
   /** Avatar color */
   color: string;
   /**
-   * The list service account last signed in while this profile was active ("provider:user").
-   * Switching to a profile signs out an account that belongs to someone else.
+   * The list service account this profile syncs with ("provider:user"); null when it opted out.
+   * Unset, only the first profile takes the account's list (lib/library/account.ts).
    */
   account?: string | null;
 }
@@ -25,6 +26,8 @@ export interface Profile {
 interface ProfilesState {
   profiles: Profile[];
   active: string;
+  /** Profiles removed here or on another device, so the sync doesn't bring them back */
+  removed?: string[];
 }
 
 const KEY = "pk_profiles";
@@ -48,7 +51,7 @@ function read(): ProfilesState {
     const stored = JSON.parse(localStorage.getItem(KEY) || "null") as ProfilesState | null;
     if (stored && Array.isArray(stored.profiles) && stored.profiles.length > 0) {
       const active = stored.profiles.some((p) => p.id === stored.active) ? stored.active : stored.profiles[0].id;
-      cached = { profiles: stored.profiles, active };
+      cached = { profiles: stored.profiles, active, removed: stored.removed };
       return cached;
     }
   } catch {}
@@ -56,12 +59,36 @@ function read(): ProfilesState {
   return cached;
 }
 
-function write(next: ProfilesState) {
+function write(next: ProfilesState, fromSync = false) {
   cached = next;
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {}
+  if (!fromSync) markChanged(KEY);
   listeners.forEach((l) => l());
+}
+
+/** The profiles as the account syncs them: without which one is active on this device */
+export function profilesSyncValue() {
+  const { profiles, removed } = read();
+  return JSON.stringify({ profiles, removed: removed ?? [] });
+}
+
+/** Takes the account's profiles, staying on the active one unless it was removed */
+export function applySyncedProfiles(value: string | null) {
+  try {
+    const synced = value ? (JSON.parse(value) as Pick<ProfilesState, "profiles" | "removed">) : null;
+    if (!synced || !Array.isArray(synced.profiles) || synced.profiles.length === 0) return;
+    const { active } = read();
+    write(
+      {
+        profiles: synced.profiles,
+        removed: synced.removed ?? [],
+        active: synced.profiles.some((p) => p.id === active) ? active : synced.profiles[0].id,
+      },
+      true
+    );
+  } catch {}
 }
 
 /** The storage key for a profile */
@@ -128,7 +155,11 @@ export function removeProfile(id: string) {
       if (key?.endsWith(suffix)) localStorage.removeItem(key);
     }
   } catch {}
-  write({ profiles: state.profiles.filter((p) => p.id !== id), active: state.active === id ? MAIN_ID : state.active });
+  write({
+    profiles: state.profiles.filter((p) => p.id !== id),
+    active: state.active === id ? MAIN_ID : state.active,
+    removed: [...(state.removed ?? []), id],
+  });
 }
 
 /** Makes `id` the active profile. The caller reloads the page afterwards. */

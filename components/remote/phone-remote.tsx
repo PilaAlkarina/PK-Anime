@@ -21,8 +21,8 @@ import {
 import type { RemoteCommand } from "@/lib/pairing/store";
 import type { CatalogItem } from "@/lib/anilist/types";
 import { metaLine } from "@/lib/library/format";
-import { signInWith, useSignInError } from "@/lib/sign-in";
-import { useAccount } from "@/lib/library/account";
+import { accountRequest, signInWith, useSignInError } from "@/lib/sign-in";
+import { refreshAccount, useAccount } from "@/lib/library/account";
 import { collectProfile } from "@/lib/library/profile-transfer";
 import { cn } from "@/lib/utils";
 
@@ -90,6 +90,7 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
   const [codeInput, setCodeInput] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [signInError, setSignInError] = useSignInError();
+  const [password, setPassword] = useState("");
   const [tvListening, setTvListening] = useState(true);
   const [text, setText] = useState("");
   const textTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -422,10 +423,11 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
         <h2 className="text-sm font-bold uppercase tracking-widest text-zinc-500">Cuenta</h2>
         {!account ? (
           <p className="mt-3 text-zinc-400">Cargando…</p>
-        ) : account.signedIn && account.user ? (
+        ) : account.pk.signedIn && account.pk.user ? (
           <>
             <p className="mt-3 text-zinc-300">
-              En este móvil: <strong>{account.user.name}</strong> ({account.provider?.name})
+              En este móvil: <strong>{account.pk.user.name}</strong>
+              {account.provider && account.user ? ` (${account.provider.name} de ${account.user.name})` : ""}
             </p>
             <div className="flex flex-wrap gap-3 mt-4">
               <button type="button" onClick={signInTv} className="flex items-center h-11 px-4 rounded-xl bg-white text-black font-bold">
@@ -443,8 +445,34 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
         ) : (
           <>
             <p className="mt-3 text-zinc-400">
-              Inicia sesión aquí y después pásala a la TV, sin escribir la contraseña con el mando.
+              Entra en la cuenta del servidor aquí y después pásala a la TV, sin escribir la contraseña con el mando.
             </p>
+            {account.pk.exists && (
+              <form
+                className="flex flex-wrap gap-3 mt-4"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSignInError(null);
+                  const failed = await accountRequest("sign-in", { password });
+                  if (failed) return setSignInError(failed);
+                  setPassword("");
+                  refreshAccount();
+                }}
+              >
+                <input
+                  type="password"
+                  aria-label="Contraseña"
+                  placeholder="Contraseña"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-11 flex-1 min-w-0 px-4 rounded-xl bg-white/10 text-white outline-none focus:ring-2 focus:ring-white"
+                />
+                <button type="submit" disabled={!password} className="h-11 px-4 rounded-xl bg-white text-black font-bold disabled:opacity-60">
+                  Entrar
+                </button>
+              </form>
+            )}
             <div className="flex flex-wrap gap-3 mt-4">
               {account.providers.map((provider) => (
                 <button

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { profileKey } from "./profiles";
+import { markChanged } from "./sync-dirty";
 
 /**
  * localStorage-backed stores for per-device library state ("Mi lista", watch history,
@@ -17,9 +18,19 @@ export function readJSON<T>(key: string, fallback: T): T {
 }
 
 export function writeJSON(key: string, value: unknown) {
+  const stored = profileKey(key);
   try {
-    localStorage.setItem(profileKey(key), JSON.stringify(value));
+    localStorage.setItem(stored, JSON.stringify(value));
   } catch {}
+  markChanged(stored);
+}
+
+// Every store, so values the sync brings in reach the screens
+const reloaders = new Set<() => void>();
+
+/** Drops every store's cached value and re-renders what reads them, after the sync wrote */
+export function reloadStores() {
+  reloaders.forEach((reload) => reload());
 }
 
 /**
@@ -56,6 +67,11 @@ export function createStore<T>(key: string, fallback: T, normalize?: (stored: un
       window.removeEventListener("storage", onStorage);
     };
   };
+
+  reloaders.add(() => {
+    cached = undefined;
+    listeners.forEach((l) => l());
+  });
 
   // The server render and hydration see the fallback; the stored value arrives right after
   const useValue = () => useSyncExternalStore(subscribe, get, () => fallback);

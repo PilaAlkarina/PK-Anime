@@ -9,6 +9,7 @@ import { getUiMode } from "@/lib/ui-mode-server";
 import { ProfileGate } from "@/components/profiles";
 import { TvScreensaver } from "@/components/tv/screensaver";
 import { OfflineNotice } from "@/components/offline-notice";
+import { LibrarySync } from "@/components/library-sync";
 import "./library.css";
 import "./score-chips.css";
 
@@ -33,6 +34,7 @@ export default function LibraryLayout({ children }: { children: React.ReactNode 
           <div data-ui="web">
             <NavigationProgress />
             <OfflineNotice />
+            <LibrarySync />
             <WebShell>
               <ProfileGate>{children}</ProfileGate>
             </WebShell>
@@ -50,6 +52,7 @@ export default function LibraryLayout({ children }: { children: React.ReactNode 
           <div data-ui="tv" lang="es" className="relative min-h-screen bg-black text-white overflow-hidden">
             <NavigationProgress />
             <OfflineNotice />
+            <LibrarySync />
             <Sidebar />
             <main className="pl-[7rem]">
               <ProfileGate>{children}</ProfileGate>

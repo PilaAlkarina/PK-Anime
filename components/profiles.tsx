@@ -3,8 +3,7 @@
 import { useEffect, useState } from "react";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation";
 import { Check, Delete, Palette, Pencil, Plus, Space, Trash2 } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
-import { useAccount, type Account } from "@/lib/library/account";
+import { useAccount } from "@/lib/library/account";
 import {
   accountSignature,
   activeProfile,
@@ -41,20 +40,18 @@ export function ProfileAvatar({ profile, className }: { profile: Profile; classN
 }
 
 /**
- * Moves to another profile and reloads. A signed-in list account that isn't the one this profile
- * used is signed out first, so nobody edits someone else's list.
+ * Moves to another profile and reloads. The PK account stays signed in; whether the profile uses
+ * the account's list is up to the profile (lib/library/account.ts).
  */
-export async function switchProfile(id: string, account: Account | null) {
+export async function switchProfile(id: string) {
   const target = getProfiles().profiles.find((p) => p.id === id);
   if (!target) return;
-  const current = account?.signedIn ? accountSignature(account) : null;
-  if (current && target.account !== current) await authClient.signOut().catch(() => {});
   setActiveProfile(id);
   markProfilePicked();
   window.location.reload();
 }
 
-/** Remembers which list account the active profile uses, to sign it out when someone else switches in */
+/** Remembers which list account the active profile uses, so it keeps it if the account changes */
 function useAccountForProfile() {
   const account = useAccount();
   const signature = account?.signedIn ? accountSignature(account) : null;
@@ -147,7 +144,6 @@ function NameEditor({ profile, onDone }: { profile: Profile; onDone: () => void 
 /** "Perfiles" in Cuenta: switch, add, rename, recolor or remove */
 export function ProfilesSection({ onReveal }: { onReveal?: (node: HTMLElement) => void }) {
   const isTv = useIsTv();
-  const account = useAccount();
   const { profiles, active } = useProfiles();
   const current = profiles.find((p) => p.id === active) ?? profiles[0];
   const [renaming, setRenaming] = useState(false);
@@ -161,8 +157,8 @@ export function ProfilesSection({ onReveal }: { onReveal?: (node: HTMLElement) =
   return (
     <div>
       <p className="max-w-[60rem] text-base text-zinc-400 tv:text-2xl">
-        Cada perfil tiene su propia Mi lista, su historial y sus ajustes de reproducción en este dispositivo. Al cambiar
-        a un perfil que no es el de la cuenta con la que has iniciado sesión, se cierra la sesión.
+        Cada perfil tiene su propia Mi lista, su historial y sus ajustes de reproducción. Con la cuenta iniciada, los
+        perfiles y lo que guardan son los mismos en todos tus dispositivos.
       </p>
       <FocusGroup className="flex flex-wrap mt-6 tv:mt-8" onFocusInside={onReveal}>
         {profiles.map((profile) => (
@@ -171,7 +167,7 @@ export function ProfilesSection({ onReveal }: { onReveal?: (node: HTMLElement) =
             variant="secondary"
             active={profile.id === active}
             className="mr-4 mb-4 !pl-2"
-            onSelect={() => profile.id !== active && switchProfile(profile.id, account)}
+            onSelect={() => profile.id !== active && switchProfile(profile.id)}
           >
             <ProfileAvatar profile={profile} className="w-9 h-9 mr-3 text-lg tv:w-11 tv:h-11 tv:text-xl" />
             {profile.name}
@@ -216,7 +212,6 @@ export function ProfilesSection({ onReveal }: { onReveal?: (node: HTMLElement) =
 /** "¿Quién está viendo?", once per session when the device has several profiles */
 function ProfilePicker({ onPicked }: { onPicked: () => void }) {
   const isTv = useIsTv();
-  const account = useAccount();
   const { profiles, active } = useProfiles();
 
   useEffect(() => {
@@ -227,7 +222,7 @@ function ProfilePicker({ onPicked }: { onPicked: () => void }) {
     if (id === active) {
       markProfilePicked();
       onPicked();
-    } else switchProfile(id, account);
+    } else switchProfile(id);
   };
 
   return (

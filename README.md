@@ -240,9 +240,15 @@ base64 -w0 pk-anime-tv.p12 > keystore-base64.txt
 
 To build it locally instead, with JDK 17, the Android SDK and Gradle 8.9: `gradle assembleRelease` in `android-tv/`.
 
-### List sync sign-in (optional)
+### Account and list sync
 
-Visitors can sign in with MyAnimeList or AniList through [Better Auth](https://www.better-auth.com/). Their list then merges with the library, and episodes they watch past 90% are marked on it. No database is needed: the session and the service's tokens are kept in encrypted cookies, and playback positions are kept in the browser's `localStorage`. Configure one service or both; the sign-in screens offer only the ones with credentials.
+The server has a single account, kept with [Better Auth](https://www.better-auth.com/) in a SQLite file (`data/pk.db`, outside the build folders so deploys and rollbacks keep it; `PK_DB_PATH` moves it). Node's built-in `node:sqlite` runs it, so Node 22.5 or newer is needed and nothing has to be installed. The first visitor makes the account on *Cuenta*, with a password or by signing in with MyAnimeList or AniList; after that nobody else can make one.
+
+- **Library sync.** Signed in, a device keeps its library in step with the account: Mi lista, the watch history, the playback position of every episode, the profiles and the playback settings. The browser's `localStorage` stays the working copy (the library works the same offline and signed out); changes go up a few seconds later, and other devices' changes come down when the library opens, comes back to the front, or every two minutes. A key changed on two devices at once is merged: lists are joined, an episode keeps its latest viewing, and settings keep the last change.
+- **Sessions** last a year from a device's last visit. The TV signs in from a linked phone (*Iniciar sesión en la TV*), so no password is typed with the remote.
+- **MyAnimeList and AniList** are linked to the account once (*Cuenta → Vincular*), and their tokens stay in the database: refreshed in one place, and every six hours the server refreshes any close to expiring, so the link survives weeks without use. Signing in with a linked service also opens the account. Its list merges with the library, and episodes watched past 90% are marked on it. On a TV with several profiles only the first one uses the list unless another is told to (*Usarla en este perfil*), so nobody else's episodes end up on it.
+
+Configure one service or both; the screens offer only the ones with credentials.
 
 1. **MyAnimeList:** create an app at [myanimelist.net/apiconfig](https://myanimelist.net/apiconfig) with App Type **web** and the redirect URL `https://your-domain/api/auth/callback/myanimelist` (`http://localhost:3000/api/auth/callback/myanimelist` for local development).
 2. **AniList:** create a client at [anilist.co/settings/developer](https://anilist.co/settings/developer) with the redirect URL `https://your-domain/api/auth/callback/anilist`. AniList takes one redirect URL per client and must match it exactly. Its tokens are long-lived and cannot be refreshed, so when one expires the user signs in again.
@@ -250,10 +256,11 @@ Visitors can sign in with MyAnimeList or AniList through [Better Auth](https://w
 
 | Variable | Description |
 | --- | --- |
-| `BETTER_AUTH_SECRET` | Random string of at least 32 characters, used to encrypt the cookies (`openssl rand -base64 32`). |
+| `BETTER_AUTH_SECRET` | Random string of at least 32 characters, used to sign the session cookie and encrypt the stored tokens (`openssl rand -base64 32`). Changing it signs every device out. |
 | `BETTER_AUTH_URL` | Public origin of the site, e.g. `https://your-domain`. When hosted on a local network, use the address the TV and phones open (e.g. `http://192.168.1.50:3000`) and register the redirect URLs with that address. |
 | `MAL_CLIENT_ID`, `MAL_CLIENT_SECRET` | Client ID and secret of the MAL app. |
 | `ANILIST_CLIENT_ID`, `ANILIST_CLIENT_SECRET` | Client ID and secret of the AniList client. |
+| `PK_DB_PATH` | Optional: where the database file goes instead of `data/pk.db`. |
 
 The session cookie only reaches the player on your own domain. Inside embeds on other sites the browser treats it as a third-party cookie and blocks it, so syncing is skipped there.
 
@@ -456,13 +463,18 @@ Normalized AniList data for the TV library, cached on the server (rows 15 min, d
 GET /api/catalog/row?kind=genre&value=Romance&page=2
 ```
 
-##### List sync and pairing
+##### Account, list sync and pairing
 
 Cookie-authenticated routes for the TV library; they are left out of the open API CORS and reject cross-site writes.
 
 | Endpoint | Purpose |
 | :--- | :--- |
-| `GET /api/tracker/me` | Signed-in account, its provider and the providers configured on the server |
+| `GET /api/tracker/me` | The account on this device (`pk`: whether it exists, its linked services), the list it syncs with and the services configured on the server |
+| `POST /api/account/setup` | `{ name, password }`: makes the server's account, once, and signs in |
+| `POST /api/account/sign-in` | `{ password }`: signs this device in to the account (five wrong tries lock the address for a minute) |
+| `POST /api/account/password` | `{ newPassword, currentPassword? }`: gives the account a password or changes it |
+| `GET /api/library/sync?since={rev}` | The library keys changed after revision `since`, a page at a time |
+| `POST /api/library/sync` | `{ items: [{ key, value, baseRev, updatedAt }] }`: saves the device's changes, merging any key changed elsewhere since `baseRev` |
 | `GET /api/tracker/library` | The whole remote list, with status and score; entries AniList knows come with catalog cards |
 | `POST /api/tracker/progress` | `{ anilistId | malId, episode }`: mark an episode watched (never lowers progress). `/api/mal/list-status` is an alias |
 | `POST /api/tracker/plan` | `{ items: [{ anilistId, malId }] }`: add up to 25 anime as planned, skipping those already listed |
@@ -472,7 +484,7 @@ Cookie-authenticated routes for the TV library; they are left out of the open AP
 | `GET /api/pair/events?tv={token}` | Server-Sent Events for the TV: linked, unlinked, commands, session offers |
 | `POST /api/pair/claim` | `{ code }`: the phone takes over the link and gets its remote token |
 | `GET`, `POST /api/pair/remote` | Link status, and remote commands (`key`, `text`, `navigate`, `signout`) |
-| `POST /api/pair/session`, `/api/pair/session/accept` | The phone offers its sign-in; the TV picks it up |
+| `POST /api/pair/session`, `/api/pair/session/accept` | The phone offers its account session; the TV picks it up |
 | `POST /api/pair/unlink` | Either side ends the link |
 
 ### Usage Examples
@@ -598,7 +610,7 @@ pk-anime/
 │   │   ├── anime/
 │   │   │   ├── flow-skip-times/  # Re:ANIME OP/ED skip extraction
 │   │   │   └── skip-times/       # AniSkip integration with duration adjustment
-│   │   ├── auth/                 # Better Auth handler (MyAnimeList sign-in)
+│   │   ├── auth/                 # Better Auth handler (account, MyAnimeList and AniList)
 │   │   ├── catalog/              # Cached AniList catalog for the TV library
 │   │   ├── m3u8/                 # Direct HLS stream aliases
 │   │   ├── mal/                  # MAL authorize shim; list-status aliases tracker/progress

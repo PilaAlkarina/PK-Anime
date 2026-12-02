@@ -16,9 +16,9 @@ const nextConfig = {
   async headers() {
     return [
       {
-        // Open CORS for the public API, but not for the cookie-authenticated auth, MAL, tracker
-        // and TV pairing routes
-        source: "/api/:path((?!auth/|mal/|tracker/|pair/).*)",
+        // Open CORS for the public API, but not for the cookie-authenticated auth, MAL, tracker,
+        // TV pairing, account and library sync routes
+        source: "/api/:path((?!auth/|mal/|tracker/|pair/|account/|library/).*)",
         headers: [
           { key: "Access-Control-Allow-Origin", value: "*" },
           { key: "Access-Control-Allow-Methods", value: "GET, POST, OPTIONS, HEAD" },

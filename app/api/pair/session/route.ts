@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getTrackerSession } from "@/lib/trackers/session";
+import { getAccountSession } from "@/lib/account/server";
 import { findByController, offerSession } from "@/lib/pairing/store";
 import { isCrossSite, pairJson, readSessionCookies } from "@/lib/pairing/http";
 
@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
   const link = findByController(body.token);
   if (!link) return pairJson({ success: false, code: "NOT_LINKED", error: "This phone is not linked" }, 404);
 
-  const session = await getTrackerSession(request);
+  const session = await getAccountSession(request);
   const cookies = readSessionCookies(request);
   if (!session || cookies.length === 0) {
     return pairJson({ success: false, code: "NOT_SIGNED_IN", error: "Sign in on this phone first" }, 401);

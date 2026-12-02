@@ -26,3 +26,5 @@ android-tv/local.properties
 *.p12
 *.jks
 *.keystore
+# The server database: the PK account and the synced library (lib/db.ts)
+data/

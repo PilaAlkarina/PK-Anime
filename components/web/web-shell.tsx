@@ -37,7 +37,7 @@ function isActive(pathname: string, href: string) {
 
 export function AccountAvatar({ className }: { className?: string }) {
   const account = useAccount();
-  const user = account?.signedIn ? account.user : null;
+  const user = account?.pk.signedIn ? account.pk.user : null;
   return (
     <Link
       href="/account"

@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation";
-import { Activity, ChevronRight, LogOut, Settings, Smartphone, Tv, Unlink, Users } from "lucide-react";
+import { Activity, ChevronRight, KeyRound, Link2, LogOut, Settings, Smartphone, Tv, Unlink, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { signInWith, useSignInError } from "@/lib/sign-in";
-import { refreshAccount, useAccount } from "@/lib/library/account";
+import { accountRequest, linkWith, signInWith, useSignInError } from "@/lib/sign-in";
+import { refreshAccount, useAccount, type Account } from "@/lib/library/account";
+import { activeProfile, updateProfile } from "@/lib/library/profiles";
 import { useIsTv } from "@/components/ui-mode";
 import { FocusButton, FocusGroup } from "./focusable";
 import { PageFrame, useMounted, useRevealOnFocus } from "./page-frame";
@@ -23,81 +24,270 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   );
 }
 
-function AccountSection() {
-  const account = useAccount();
+const INPUT =
+  "h-11 w-full max-w-[20rem] px-4 rounded-full bg-ink-3 border-[1.5px] border-line text-white outline-none focus:border-white";
+const SUBMIT = "h-11 px-5 rounded-full bg-white text-black font-bold hover:bg-zinc-200 disabled:opacity-60";
+
+/** Web only: a password, and a name when making the account */
+function PasswordForm({ mode, onDone }: { mode: "setup" | "sign-in" | "set" | "change"; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [current, setCurrent] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    const message =
+      mode === "setup"
+        ? await accountRequest("setup", { name, password })
+        : mode === "sign-in"
+          ? await accountRequest("sign-in", { password })
+          : await accountRequest("password", { newPassword: password, currentPassword: current });
+    setBusy(false);
+    if (message) return setError(message);
+    setPassword("");
+    setCurrent("");
+    onDone();
+  };
+
+  const label = { setup: "Crear la cuenta", "sign-in": "Entrar", set: "Guardar contraseña", change: "Cambiar" }[mode];
+  const newPassword = mode !== "sign-in";
+  return (
+    <form
+      className="flex flex-col gap-3 mt-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {mode === "setup" && (
+        <input
+          aria-label="Tu nombre"
+          placeholder="Tu nombre"
+          value={name}
+          maxLength={40}
+          onChange={(e) => setName(e.target.value)}
+          className={INPUT}
+        />
+      )}
+      {mode === "change" && (
+        <input
+          type="password"
+          aria-label="Contraseña actual"
+          placeholder="Contraseña actual"
+          autoComplete="current-password"
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+          className={INPUT}
+        />
+      )}
+      <div className="flex flex-wrap gap-3">
+        <input
+          type="password"
+          aria-label={newPassword ? "Contraseña nueva" : "Contraseña"}
+          placeholder={newPassword ? "Contraseña nueva" : "Contraseña"}
+          autoComplete={newPassword ? "new-password" : "current-password"}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className={INPUT}
+        />
+        <button type="submit" disabled={busy || !password} className={SUBMIT}>
+          {busy ? "…" : label}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-red-400">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function Avatar({ user }: { user: { name: string; image: string | null } }) {
+  return user.image ? (
+    <img src={user.image} alt="" className="w-16 h-16 rounded-full object-cover tv:w-24 tv:h-24" />
+  ) : (
+    <span className="flex items-center justify-center w-16 h-16 rounded-full bg-white/10 text-2xl font-bold tv:w-24 tv:h-24 tv:text-4xl">
+      {user.name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+/** Signed out: make the account (once per server) or sign in to it */
+function SignedOut({ account }: { account: Account }) {
   const isTv = useIsTv();
   const reveal = useRevealOnFocus();
   const [signInError, setSignInError] = useSignInError();
+  const { exists } = account.pk;
 
-  if (!account) return <p className="text-lg text-zinc-500 tv:text-2xl">Cargando…</p>;
-
-  if (account.signedIn && account.user && account.provider) {
-    return (
-      <div className="flex flex-wrap items-start gap-5 tv:flex-nowrap tv:gap-0">
-        {account.user.image ? (
-          <img src={account.user.image} alt="" className="w-16 h-16 rounded-full object-cover tv:w-24 tv:h-24" />
-        ) : (
-          <span className="flex items-center justify-center w-16 h-16 rounded-full bg-white/10 text-2xl font-bold tv:w-24 tv:h-24 tv:text-4xl">
-            {account.user.name.charAt(0).toUpperCase()}
-          </span>
-        )}
-        <div className="flex-1 min-w-[14rem] tv:ml-8">
-          <p className="text-xl font-bold tv:text-3xl">{account.user.name}</p>
-          <p className="mt-1 text-[0.95rem] text-zinc-400 tv:text-xl">
-            {account.provider.name} · lo que ves y lo que cambias en tu lista se guarda allí y en este dispositivo
-          </p>
-          <FocusGroup className="mt-5 tv:mt-6" onFocusInside={(node) => reveal(node)}>
-            <FocusButton onSelect={() => authClient.signOut().finally(() => refreshAccount())}>
-              <LogOut className="w-5 h-5 mr-2 tv:w-6 tv:h-6 tv:mr-3" /> Cerrar sesión
-            </FocusButton>
-          </FocusGroup>
-          <div className="mt-8 tv:mt-10">
-            <ListTransfer />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (account.providers.length === 0) {
-    return (
-      <p className="text-lg text-zinc-400 tv:text-2xl">
-        Este servidor no tiene ningún servicio configurado. Añade las credenciales de MyAnimeList o de AniList en el
-        archivo de entorno para activarlo.
-      </p>
-    );
-  }
-
-  const names = account.providers.map((p) => p.name).join(" o ");
   return (
     <>
       <p className="max-w-[60rem] text-base leading-relaxed text-zinc-300 tv:text-2xl">
-        Inicia sesión con {names} para sincronizar lo que ves y unir Mi lista con tu lista de pendientes.
+        {exists
+          ? "Entra en la cuenta de este servidor para guardar lo que ves y tenerlo igual en todos tus dispositivos."
+          : "Este servidor aún no tiene cuenta. Créala con una contraseña o entrando con tu lista; la otra forma se añade después."}
       </p>
       {isTv && (
         <p className="mt-3 max-w-[60rem] text-xl text-zinc-500">Es más cómodo desde el móvil: vincúlalo abajo y entra desde allí.</p>
       )}
-      <FocusGroup className="flex flex-wrap mt-6 tv:mt-8" onFocusInside={(node) => reveal(node)}>
-        {account.providers.map((provider) => (
-          <FocusButton
-            key={provider.id}
-            variant="primary"
-            className="mr-4"
-            onSelect={async () => {
-              setSignInError(null);
-              setSignInError(await signInWith(provider.id, "/account"));
-            }}
-          >
-            {isTv ? `Entrar con ${provider.name} en la TV` : `Entrar con ${provider.name}`}
-          </FocusButton>
-        ))}
-      </FocusGroup>
+      {!isTv && <PasswordForm mode={exists ? "sign-in" : "setup"} onDone={() => refreshAccount()} />}
+      {account.providers.length > 0 && (
+        <FocusGroup className="flex flex-wrap mt-6 tv:mt-8" onFocusInside={(node) => reveal(node)}>
+          {account.providers.map((provider) => (
+            <FocusButton
+              key={provider.id}
+              variant={isTv ? "primary" : "secondary"}
+              className="mr-4"
+              onSelect={async () => {
+                setSignInError(null);
+                setSignInError(await signInWith(provider.id, "/account"));
+              }}
+            >
+              {isTv ? `Entrar con ${provider.name} en la TV` : `Entrar con ${provider.name}`}
+            </FocusButton>
+          ))}
+        </FocusGroup>
+      )}
       {signInError && (
         <p role="alert" className="mt-4 max-w-[60rem] text-base leading-relaxed text-red-400 tv:mt-6 tv:text-2xl">
           {signInError}
         </p>
       )}
     </>
+  );
+}
+
+const providerName = (account: Account, id: string) => account.providers.find((p) => p.id === id)?.name ?? id;
+
+/** The list services linked to the account, and whether this profile uses the list */
+function ListServices({ account }: { account: Account }) {
+  const reveal = useRevealOnFocus();
+  const [error, setError] = useSignInError();
+  const { links, listBroken, listOnOtherProfile } = account.pk;
+  const linked = new Set(links.map((l) => l.id));
+  const unlinked = account.providers.filter((p) => !linked.has(p.id));
+  // The one the library syncs with (lib/account/server.ts listService)
+  const list = links.find((l) => l.id === "myanimelist") ?? links[0];
+  const listName = list ? providerName(account, list.id) : "";
+  const profile = activeProfile();
+
+  const link = async (provider: string) => {
+    setError(null);
+    setError(await linkWith(provider, "/account"));
+  };
+  const useOnProfile = (signature: string | null) => {
+    updateProfile(profile.id, { account: signature });
+    refreshAccount();
+  };
+
+  return (
+    <div className="mt-8 tv:mt-10">
+      <p className="text-[0.95rem] text-zinc-400 tv:text-xl">
+        {!list
+          ? "Vincula tu lista para que lo que ves se sincronice también con ella."
+          : listBroken
+            ? `La conexión con ${listName} caducó. Vuelve a vincularla.`
+            : listOnOtherProfile
+              ? `El perfil ${profile.name} no usa la lista de ${listName} de ${list.name}: lo que se vea aquí se queda en este servidor.`
+              : `${listName} de ${list.name}: lo que ves y lo que cambias en tu lista se guarda también allí.`}
+      </p>
+      <FocusGroup className="flex flex-wrap gap-y-3 mt-5 tv:mt-6" onFocusInside={(node) => reveal(node)}>
+        {list && listOnOtherProfile && (
+          <FocusButton variant="primary" className="mr-4" onSelect={() => useOnProfile(`${list.id}:${list.name}`)}>
+            Usarla en este perfil
+          </FocusButton>
+        )}
+        {list && account.signedIn && profile.id !== "main" && (
+          <FocusButton className="mr-4" onSelect={() => useOnProfile(null)}>
+            No usarla en este perfil
+          </FocusButton>
+        )}
+        {list && listBroken && (
+          <FocusButton variant="primary" className="mr-4" onSelect={() => link(list.id)}>
+            Volver a vincular {listName}
+          </FocusButton>
+        )}
+        {unlinked.map((provider) => (
+          <FocusButton key={provider.id} className="mr-4" onSelect={() => link(provider.id)}>
+            <Link2 className="w-5 h-5 mr-2 tv:w-6 tv:h-6 tv:mr-3" /> Vincular {provider.name}
+          </FocusButton>
+        ))}
+        {links.map((service) => (
+          <FocusButton
+            key={service.id}
+            className="mr-4"
+            onSelect={async () => {
+              const { error: failed } = await authClient.unlinkAccount({ accountId: service.rowId });
+              setError(
+                !failed
+                  ? null
+                  : failed.code === "FAILED_TO_UNLINK_LAST_ACCOUNT"
+                    ? "Es la única forma de entrar en la cuenta. Ponle una contraseña antes de desvincularla."
+                    : `No se pudo desvincular: ${failed.message || failed.status}.`
+              );
+              refreshAccount();
+            }}
+          >
+            <Unlink className="w-5 h-5 mr-2 tv:w-6 tv:h-6 tv:mr-3" /> Desvincular {providerName(account, service.id)}
+          </FocusButton>
+        ))}
+      </FocusGroup>
+      {error && (
+        <p role="alert" className="mt-4 max-w-[60rem] text-base leading-relaxed text-red-400 tv:text-2xl">
+          {error}
+        </p>
+      )}
+      {account.signedIn && (
+        <div className="mt-8 tv:mt-10">
+          <ListTransfer />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AccountSection() {
+  const account = useAccount();
+  const isTv = useIsTv();
+  const reveal = useRevealOnFocus();
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  if (!account) return <p className="text-lg text-zinc-500 tv:text-2xl">Cargando…</p>;
+  if (!account.pk.signedIn || !account.pk.user) return <SignedOut account={account} />;
+
+  const { user, hasPassword } = account.pk;
+  return (
+    <div className="flex flex-wrap items-start gap-5 tv:flex-nowrap tv:gap-0">
+      <Avatar user={user} />
+      <div className="flex-1 min-w-[14rem] tv:ml-8">
+        <p className="text-xl font-bold tv:text-3xl">{user.name}</p>
+        <p className="mt-1 text-[0.95rem] text-zinc-400 tv:text-xl">
+          Cuenta de este servidor · el historial, el progreso de cada episodio, Mi lista y los perfiles se guardan
+          aquí y se comparten entre tus dispositivos
+        </p>
+        <FocusGroup className="flex flex-wrap gap-y-3 mt-5 tv:mt-6" onFocusInside={(node) => reveal(node)}>
+          <FocusButton className="mr-4" onSelect={() => authClient.signOut().finally(() => refreshAccount())}>
+            <LogOut className="w-5 h-5 mr-2 tv:w-6 tv:h-6 tv:mr-3" /> Cerrar sesión
+          </FocusButton>
+          {!isTv && hasPassword && !changingPassword && (
+            <FocusButton className="mr-4" onSelect={() => setChangingPassword(true)}>
+              <KeyRound className="w-5 h-5 mr-2" /> Cambiar contraseña
+            </FocusButton>
+          )}
+        </FocusGroup>
+        {!isTv && !hasPassword && (
+          <>
+            <p className="mt-6 text-[0.95rem] text-zinc-400">Ponle una contraseña para poder entrar sin tu lista.</p>
+            <PasswordForm mode="set" onDone={() => refreshAccount()} />
+          </>
+        )}
+        {!isTv && hasPassword && changingPassword && <PasswordForm mode="change" onDone={() => setChangingPassword(false)} />}
+        <ListServices account={account} />
+      </div>
+    </div>
   );
 }
 
@@ -227,7 +417,7 @@ export function AccountScreen() {
       {/* Computers: sync and profiles side by side */}
       <div className="lg:grid lg:grid-cols-2 lg:gap-x-12 tv:block">
         <section className="mb-12 tv:mb-16">
-          <SectionTitle>Sincronización</SectionTitle>
+          <SectionTitle>Cuenta</SectionTitle>
           <AccountSection />
         </section>
         <section className="mb-12 tv:mb-16">

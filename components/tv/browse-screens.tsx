@@ -184,9 +184,11 @@ export function MyListScreen() {
 
   const subtitle = remote
     ? `Unida con tu lista de ${remote.provider.name}. «LOCAL» marca lo que solo está en este dispositivo.`
-    : account && !account.signedIn && account.providers.length > 0
-      ? `Guardada en este dispositivo. Inicia sesión en Cuenta para unirla con tu lista de ${account.providers.map((p) => p.name).join(" o ")}.`
-      : undefined;
+    : account && !account.pk.signedIn
+      ? "Guardada en este dispositivo. Entra en la cuenta del servidor (en Cuenta) para tenerla en todos tus dispositivos."
+      : account && !account.signedIn && account.providers.length > 0 && account.pk.links.length === 0
+        ? `Guardada en tu cuenta del servidor. Vincula tu lista de ${account.providers.map((p) => p.name).join(" o ")} en Cuenta para unirlas.`
+        : undefined;
 
   return (
     <PageFrame title="Mi lista" subtitle={subtitle} ready={mounted}>

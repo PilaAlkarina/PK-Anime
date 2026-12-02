@@ -1,13 +1,46 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { TrackerId } from "@/lib/trackers/types";
+import { accountSignature, activeProfile } from "./profiles";
 
-/** The list service account signed in on this device, from /api/tracker/me */
+/** The server's single account as this device sees it */
+export interface PkAccount {
+  /** Whether the account has been made yet */
+  exists: boolean;
+  /** Whether this device is signed in to it */
+  signedIn: boolean;
+  user: { name: string; image: string | null } | null;
+  userId: string | null;
+  hasPassword: boolean;
+  /** List services linked to the account */
+  links: { id: TrackerId; name: string; image: string | null; rowId: string }[];
+  /** A linked service whose token stopped working: it has to be linked again */
+  listBroken: boolean;
+  /** The list is linked and works, but this profile doesn't use it (someone else's profile) */
+  listOnOtherProfile: boolean;
+}
+
+/**
+ * The list service the library syncs with on this device and profile, from /api/tracker/me.
+ * `signedIn` means that list is in use here; the PK account itself is in `pk`.
+ */
 export interface Account {
   signedIn: boolean;
   provider: { id: TrackerId; name: string } | null;
   user: { name: string; image: string | null } | null;
-  /** Services this server can sign in with */
+  /** Services this server can link */
   providers: { id: TrackerId; name: string }[];
+  pk: PkAccount;
+}
+
+/**
+ * Whether the active profile uses the account's list. Profiles are for several people on one
+ * TV: the first one takes the list unless told not to, and the others only once asked to, so
+ * nobody else's episodes end up on it.
+ */
+function profileUsesList(signature: string) {
+  const profile = activeProfile();
+  if (profile.account === undefined) return profile.id === "main";
+  return profile.account === signature;
 }
 
 const listeners = new Set<() => void>();
@@ -23,9 +56,19 @@ export function refreshAccount() {
   inFlight ??= fetch("/api/tracker/me", { cache: "no-store" })
     .then((res) => res.json())
     .then((data) => {
-      const next: Account | null = data.success
-        ? { signedIn: data.signedIn, provider: data.provider, user: data.user, providers: data.providers }
-        : null;
+      if (!data.success) {
+        set(null);
+        return null;
+      }
+      const signature = data.signedIn ? accountSignature(data) : null;
+      const here = !!signature && profileUsesList(signature);
+      const next: Account = {
+        signedIn: here,
+        provider: here ? data.provider : null,
+        user: here ? data.user : null,
+        providers: data.providers,
+        pk: { ...data.pk, listOnOtherProfile: !!signature && !here },
+      };
       set(next);
       return next;
     })
@@ -34,6 +77,11 @@ export function refreshAccount() {
       inFlight = null;
     });
   return inFlight;
+}
+
+/** Whether the active profile syncs with the account's list, asking the server the first time */
+export async function listInUse() {
+  return !!(account ?? (await refreshAccount()))?.signedIn;
 }
 
 const subscribe = (listener: () => void) => {

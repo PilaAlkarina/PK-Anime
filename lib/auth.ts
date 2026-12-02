@@ -1,6 +1,8 @@
 import { betterAuth } from "better-auth";
+import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth, type GenericOAuthConfig } from "better-auth/plugins/generic-oauth";
 import { generateCodeChallenge, validateAuthorizationCode } from "better-auth/oauth2";
+import { getDb } from "@/lib/db";
 
 const baseURL = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 const clientId = process.env.MAL_CLIENT_ID || "";
@@ -40,6 +42,7 @@ const myAnimeList: GenericOAuthConfig = {
     });
     if (!res.ok) return null;
     const profile = await res.json();
+    saveServiceProfile("myanimelist", String(profile.id), profile.name, profile.picture || null);
     return {
       id: String(profile.id),
       name: profile.name,
@@ -50,7 +53,6 @@ const myAnimeList: GenericOAuthConfig = {
       emailVerified: false,
     };
   },
-  overrideUserInfo: true,
 };
 
 // AniList tokens last about a year and come without a refresh token; signing in again renews them
@@ -74,6 +76,7 @@ const aniList: GenericOAuthConfig = {
     if (!res.ok) return null;
     const viewer = (await res.json())?.data?.Viewer;
     if (!viewer) return null;
+    saveServiceProfile("anilist", String(viewer.id), viewer.name, viewer.avatar?.large || null);
     return {
       id: String(viewer.id),
       name: viewer.name,
@@ -83,29 +86,61 @@ const aniList: GenericOAuthConfig = {
       emailVerified: false,
     };
   },
-  overrideUserInfo: true,
 };
 
+/** The list account's name and picture, for the account screens (the PK user has its own) */
+function saveServiceProfile(providerId: string, accountId: string, name: string, image: string | null) {
+  getDb()
+    .prepare(
+      `INSERT INTO service_profile (provider_id, account_id, name, image) VALUES (?, ?, ?, ?)
+       ON CONFLICT (provider_id, account_id) DO UPDATE SET name = excluded.name, image = excluded.image`
+    )
+    .run(providerId, accountId, name, image);
+}
+
+const YEAR = 365 * 24 * 60 * 60;
+
+/** The owner's email when the account starts with a password; MAL or AniList users get theirs above */
+export const OWNER_EMAIL = "owner@pk-anime.invalid";
+
 /**
- * Stateless Better Auth: with no database configured, the session and the list service tokens
- * (MyAnimeList or AniList) live in encrypted (JWE) cookies, so the API needs nothing beyond
- * env vars. Each provider's users get a placeholder email naming the provider, which is how
- * lib/trackers tells them apart.
+ * Better Auth on the server's SQLite file (lib/db.ts) with a single account: the first user,
+ * made with a password or by signing in with MyAnimeList or AniList, is the only one. List
+ * services are linked to it, their tokens stay in the database (refreshed in one place, see
+ * lib/account/server.ts), and each device keeps a session that lasts a year from its last visit.
  */
 export const auth = betterAuth({
   baseURL,
   secret: process.env.BETTER_AUTH_SECRET,
+  database: getDb() as never,
   session: {
-    cookieCache: {
+    expiresIn: YEAR,
+    // Pushed forward at most once a day while the device is in use
+    updateAge: 24 * 60 * 60,
+  },
+  emailAndPassword: { enabled: true, minPasswordLength: 6 },
+  account: {
+    // With BETTER_AUTH_SECRET, so a copy of the database file doesn't hand out the list tokens
+    encryptOAuthTokens: true,
+    accountLinking: {
       enabled: true,
-      maxAge: 7 * 24 * 60 * 60,
-      strategy: "jwe",
-      refreshCache: true,
+      // The services never share the email, and the PK account's own is a placeholder anyway
+      trustedProviders: ["myanimelist", "anilist"],
+      allowDifferentEmails: true,
+      disableImplicitLinking: true,
     },
   },
-  account: {
-    storeStateStrategy: "cookie",
-    storeAccountCookie: true,
+  databaseHooks: {
+    user: {
+      create: {
+        // Only the first one: signing in with a list account that isn't linked then fails
+        // (back on the page as ?error=unable_to_create_user) instead of making a second user
+        async before() {
+          const row = getDb().prepare("SELECT COUNT(*) AS n FROM user").get();
+          return Number(row?.n) > 0 ? false : undefined;
+        },
+      },
+    },
   },
   plugins: [
     genericOAuth({
@@ -114,3 +149,16 @@ export const auth = betterAuth({
     }),
   ],
 });
+
+// Better Auth's tables, created or updated once per process before the first auth call
+const globalForAuth = globalThis as unknown as { pkAuthReady?: Promise<void> };
+
+export function authReady(): Promise<void> {
+  globalForAuth.pkAuthReady ??= getMigrations(auth.options)
+    .then((migrations) => migrations.runMigrations())
+    .catch((error) => {
+      globalForAuth.pkAuthReady = undefined;
+      throw error;
+    });
+  return globalForAuth.pkAuthReady;
+}

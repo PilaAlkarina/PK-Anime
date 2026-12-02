@@ -1,43 +1,39 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { auth } from "@/lib/auth";
 import { resolveFromAniListId, resolveFromMalId } from "@/lib/anime-resolver";
-import { trackerFromEmail } from "./index";
+import { accessTokenFor, getAccountSession, listService } from "@/lib/account/server";
+import { TRACKERS } from "./index";
 import type { Tracker, TrackerIds } from "./types";
 
 export interface TrackerSession {
   tracker: Tracker;
   accessToken: string;
+  /** The account on the list service */
   user: { name: string; image: string | null };
-  /** The user's ID on the service when the session already holds it (AniList), to skip asking */
+  /** The user's ID on the service, to skip asking (AniList) */
   remoteUserId: number | null;
-  /** Set-Cookie headers from a token refresh, to be passed on with the reply */
+  /** Set-Cookie headers from pushing the session's expiry forward, to be passed on with the reply */
   setCookies: string[];
 }
 
-/** The signed-in user's tracker and a valid access token, or null when signed out */
+/**
+ * The list service linked to the PK account signed in on this device, with a valid access
+ * token; null when signed out or with no service linked. The token comes from the database,
+ * refreshed there when it has expired.
+ */
 export async function getTrackerSession(request: NextRequest): Promise<TrackerSession | null> {
-  const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
-  const tracker = trackerFromEmail(session?.user.email);
-  if (!session || !tracker) return null;
-  try {
-    // Reads the token from the encrypted account cookie, refreshing it when expired
-    const token = await auth.api.getAccessToken({
-      body: { useAccountCookie: true },
-      headers: request.headers,
-      returnHeaders: true,
-    });
-    if (!token.response.accessToken) return null;
-    return {
-      tracker,
-      accessToken: token.response.accessToken,
-      user: { name: session.user.name, image: session.user.image ?? null },
-      // lib/auth.ts names AniList users "anilist-<id>@anilist.invalid"
-      remoteUserId: Number(session.user.email.match(/^anilist-(\d+)@/)?.[1]) || null,
-      setCookies: token.headers.getSetCookie(),
-    };
-  } catch {
-    return null;
-  }
+  const session = await getAccountSession(request);
+  if (!session) return null;
+  const service = listService(session.user.id);
+  if (!service) return null;
+  const accessToken = await accessTokenFor(session.user.id, service);
+  if (!accessToken) return null;
+  return {
+    tracker: TRACKERS[service.providerId],
+    accessToken,
+    user: { name: service.name, image: service.image },
+    remoteUserId: service.providerId === "anilist" ? Number(service.accountId) || null : null,
+    setCookies: session.setCookies,
+  };
 }
 
 /** Private JSON reply that carries any refreshed token cookie */

@@ -50,6 +50,8 @@ import { SettingsPanel, type PanelView } from "./ui/settings-panel";
 import { PauseScreen } from "./ui/pause-screen";
 import { NextEpisodeScreen } from "./ui/next-episode-screen";
 import { profileKey } from "@/lib/library/profiles";
+import { markChanged } from "@/lib/library/sync-dirty";
+import { listInUse } from "@/lib/library/account";
 import { RemoteHints } from "./ui/remote-hints";
 import { SubtitleLayer } from "./ui/subtitle-layer";
 import { parseSubtitles, type SubtitleCue } from "./player-core/subtitle-cues";
@@ -550,6 +552,7 @@ export function EmbedPlayer({
         })
       );
     } catch {}
+    markChanged(progressKey);
   };
 
   // Resume from the saved position unless the embed URL asks for a start time
@@ -651,17 +654,23 @@ export function EmbedPlayer({
     }, 3000);
   }, []);
 
-  // Mark the episode as watched on the viewer's list (MyAnimeList or AniList), once per episode. Without a
-  // session (or in a third-party embed, where the session cookie is blocked) the route answers 401.
+  // Mark the episode as watched on the viewer's list (MyAnimeList or AniList), once per episode, when the
+  // library profile uses it. Without a session (or in a third-party embed, where the session cookie is
+  // blocked) there's no list to use.
   const syncMalProgress = useCallback(() => {
     if (malSyncedRef.current) return;
     malSyncedRef.current = true;
-    fetch("/api/mal/list-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ anilistId, malId, episode: episodeNumber }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    listInUse()
+      .then((use) =>
+        use
+          ? fetch("/api/mal/list-status", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ anilistId, malId, episode: episodeNumber }),
+            })
+          : null
+      )
+      .then((res) => (res?.ok ? res.json() : null))
       .then((data) => {
         // The saved entry, so the page can update its copy of the list instead of downloading it again
         if (data?.entry) postToParent("list_entry", { entry: data.entry });

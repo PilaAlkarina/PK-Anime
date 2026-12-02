@@ -24,6 +24,10 @@ const CALLBACK_ERRORS: Record<string, string> = {
   oauth_provider_not_found: "Este servidor no tiene configurado ese servicio.",
   invalid_callback_request: "La vuelta desde el servicio llegó incompleta. Vuelve a intentarlo.",
   internal_server_error: "El servidor falló al terminar el inicio de sesión. Mira su consola.",
+  unable_to_create_user:
+    "Esa cuenta no está vinculada a la de este servidor. Entra con la contraseña y vincúlala desde Cuenta.",
+  account_already_linked_to_different_user: "Esa cuenta ya está vinculada a otro usuario.",
+  unable_to_link_account: "No se pudo vincular la cuenta. Vuelve a intentarlo.",
 };
 
 type RequestError = { status?: number; statusText?: string; code?: string; message?: string };
@@ -54,6 +58,54 @@ export async function signInWith(provider: string, callbackURL: string): Promise
   } catch {
     return "No se pudo contactar con el servidor. Comprueba la conexión.";
   }
+}
+
+/** Links a list service to the PK account signed in here; same contract as signInWith */
+export async function linkWith(provider: string, callbackURL: string): Promise<string | null> {
+  try {
+    const { error } = await authClient.linkSocial({ provider, callbackURL, errorCallbackURL: callbackURL });
+    return error ? describeRequestError(error) : null;
+  } catch {
+    return "No se pudo contactar con el servidor. Comprueba la conexión.";
+  }
+}
+
+/** Password sign-in, account setup and password changes: null on success, or a message */
+export async function accountRequest(path: "sign-in" | "setup" | "password", body: Record<string, string>) {
+  try {
+    const res = await fetch(`/api/account/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return null;
+    return describeAccountError(res.status, data.code, data.error);
+  } catch {
+    return "No se pudo contactar con el servidor. Comprueba la conexión.";
+  }
+}
+
+function describeAccountError(status: number, code: string | undefined, error: string | undefined) {
+  switch (code) {
+    case "INVALID_EMAIL_OR_PASSWORD":
+    case "INVALID_PASSWORD":
+      return "La contraseña no es correcta.";
+    case "PASSWORD_TOO_SHORT":
+      return "La contraseña necesita al menos 6 caracteres.";
+    case "PASSWORD_TOO_LONG":
+      return "La contraseña es demasiado larga.";
+    case "LOCKED":
+      return "Demasiados intentos. Espera un minuto.";
+    case "ACCOUNT_TAKEN":
+      return "Este servidor ya tiene su cuenta. Entra con su contraseña.";
+    case "NO_ACCOUNT":
+      return "Este servidor aún no tiene cuenta.";
+    case "NOT_SIGNED_IN":
+      return "La sesión se cerró. Vuelve a entrar.";
+  }
+  if (status === 429) return "Demasiados intentos. Espera un minuto.";
+  return `No se pudo completar: ${error || `error ${status}`}.`;
 }
 
 /**
