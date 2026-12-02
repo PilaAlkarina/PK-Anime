@@ -2,15 +2,19 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { TrackerId } from "@/lib/trackers/types";
 import { accountSignature, activeProfile } from "./profiles";
 
-/** The server's single account as this device sees it */
+/** The server account signed in on this device */
 export interface PkAccount {
-  /** Whether the account has been made yet */
+  /** Whether any account exists yet; until one does, the first sign-up needs no invitation */
   exists: boolean;
-  /** Whether this device is signed in to it */
+  /** Whether this device is signed in to an account */
   signedIn: boolean;
   user: { name: string; image: string | null } | null;
   userId: string | null;
+  /** What it signs in with; null until it has a password (made with a list service) */
+  username: string | null;
   hasPassword: boolean;
+  /** The first account, the one that invites the others */
+  isOwner: boolean;
   /** List services linked to the account */
   links: { id: TrackerId; name: string; image: string | null; rowId: string }[];
   /** A linked service whose token stopped working: it has to be linked again */

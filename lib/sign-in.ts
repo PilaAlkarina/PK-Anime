@@ -25,7 +25,7 @@ const CALLBACK_ERRORS: Record<string, string> = {
   invalid_callback_request: "La vuelta desde el servicio llegó incompleta. Vuelve a intentarlo.",
   internal_server_error: "El servidor falló al terminar el inicio de sesión. Mira su consola.",
   unable_to_create_user:
-    "Esa cuenta no está vinculada a la de este servidor. Entra con la contraseña y vincúlala desde Cuenta.",
+    "Esa cuenta no está vinculada a ninguna de este servidor. Para crear una necesitas una invitación; si ya tienes cuenta, entra con tu usuario y vincúlala desde Cuenta.",
   account_already_linked_to_different_user: "Esa cuenta ya está vinculada a otro usuario.",
   unable_to_link_account: "No se pudo vincular la cuenta. Vuelve a intentarlo.",
 };
@@ -49,11 +49,12 @@ function describeCallbackError(code: string, description: string | null): string
 /**
  * Sign in with a list service. On success the browser leaves for the provider and this never
  * resolves to anything useful; on failure it resolves to a message to show. Errors after the
- * provider (in the callback) come back to `callbackURL` as ?error=, read by useSignInError.
+ * provider (in the callback) come back to `errorCallbackURL` (`callbackURL` unless given) as
+ * ?error=, read by useSignInError.
  */
-export async function signInWith(provider: string, callbackURL: string): Promise<string | null> {
+export async function signInWith(provider: string, callbackURL: string, errorCallbackURL = callbackURL): Promise<string | null> {
   try {
-    const { error } = await authClient.signIn.social({ provider, callbackURL, errorCallbackURL: callbackURL });
+    const { error } = await authClient.signIn.social({ provider, callbackURL, errorCallbackURL });
     return error ? describeRequestError(error) : null;
   } catch {
     return "No se pudo contactar con el servidor. Comprueba la conexión.";
@@ -71,7 +72,7 @@ export async function linkWith(provider: string, callbackURL: string): Promise<s
 }
 
 /** Password sign-in, account setup and password changes: null on success, or a message */
-export async function accountRequest(path: "sign-in" | "setup" | "password", body: Record<string, string>) {
+export async function accountRequest(path: "sign-in" | "register" | "password" | "invite", body: Record<string, string>) {
   try {
     const res = await fetch(`/api/account/${path}`, {
       method: "POST",
@@ -88,19 +89,30 @@ export async function accountRequest(path: "sign-in" | "setup" | "password", bod
 
 function describeAccountError(status: number, code: string | undefined, error: string | undefined) {
   switch (code) {
+    case "INVALID_USERNAME_OR_PASSWORD":
     case "INVALID_EMAIL_OR_PASSWORD":
+      return "El usuario o la contraseña no son correctos.";
     case "INVALID_PASSWORD":
-      return "La contraseña no es correcta.";
+      return "La contraseña actual no es correcta.";
+    case "USERNAME_IS_ALREADY_TAKEN":
+    case "USER_ALREADY_EXISTS":
+    case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
+      return "Ese usuario ya existe. Elige otro.";
+    case "USERNAME_TOO_SHORT":
+    case "USERNAME_TOO_LONG":
+    case "INVALID_USERNAME":
+      return "El usuario debe tener de 3 a 30 letras, números, puntos o guiones bajos.";
+    case "USERNAME_REQUIRED":
+      return "Elige un usuario para entrar con la contraseña.";
+    case "INVITE_INVALID":
+    case "FAILED_TO_CREATE_USER":
+      return "La invitación no es válida, ya se usó o ha caducado. Pide otra.";
     case "PASSWORD_TOO_SHORT":
       return "La contraseña necesita al menos 6 caracteres.";
     case "PASSWORD_TOO_LONG":
       return "La contraseña es demasiado larga.";
     case "LOCKED":
       return "Demasiados intentos. Espera un minuto.";
-    case "ACCOUNT_TAKEN":
-      return "Este servidor ya tiene su cuenta. Entra con su contraseña.";
-    case "NO_ACCOUNT":
-      return "Este servidor aún no tiene cuenta.";
     case "NOT_SIGNED_IN":
       return "La sesión se cerró. Vuelve a entrar.";
   }

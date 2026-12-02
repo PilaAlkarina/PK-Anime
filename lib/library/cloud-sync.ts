@@ -1,5 +1,5 @@
 import { reloadStores } from "./storage";
-import { applySyncedProfiles, profilesSyncValue } from "./profiles";
+import { applySyncedProfiles, profilesSyncValue, resetProfiles } from "./profiles";
 import { isSyncedKey, PROFILES_KEY } from "./sync-keys";
 import { onLocalChange, readDirty, writeDirty } from "./sync-dirty";
 
@@ -11,7 +11,8 @@ import { onLocalChange, readDirty, writeDirty } from "./sync-dirty";
  *
  * Each round pulls what changed on the server since the last one, then pushes what changed
  * here, telling the server which revision of each key it had: one changed elsewhere meanwhile is
- * merged there instead of overwritten.
+ * merged there instead of overwritten. The first account to sign in on a device takes what the
+ * device already had; signing in with another one afterwards replaces it, so libraries don't mix.
  */
 
 const STATE_KEY = "pk_sync";
@@ -71,6 +72,15 @@ function localKeys(): string[] {
   return keys;
 }
 
+/** Drops this device's copy of the library (another account's), changes not sent included */
+function clearLocal() {
+  for (const key of localKeys()) {
+    if (key === PROFILES_KEY) resetProfiles();
+    else writeLocal(key, null);
+  }
+  writeDirty({});
+}
+
 type Pulled = { key: string; value: string | null; rev: number };
 
 async function getJSON(url: string, init?: RequestInit) {
@@ -90,12 +100,19 @@ async function round(): Promise<boolean> {
     const page = await getJSON(`/api/library/sync?since=${state.cursor}`);
     if (!page) return false;
     if (page.userId !== state.userId) {
-      // A new account here: start from nothing and offer everything this device has, dated 0
-      // so that for settings the account's own values win over this device's defaults
+      if (state.userId === null) {
+        // The first account on this device: offer everything it has, dated 0 so that for
+        // settings the account's own values win over this device's defaults
+        const dirty = readDirty();
+        for (const key of localKeys()) dirty[key] ??= 0;
+        writeDirty(dirty);
+      } else {
+        // Someone else's account: what's here is the previous one's, so it goes before
+        // this one's library comes down, instead of mixing into it
+        clearLocal();
+        changed = true;
+      }
       state = { userId: page.userId, cursor: 0, revs: {} };
-      const dirty = readDirty();
-      for (const key of localKeys()) dirty[key] ??= 0;
-      writeDirty(dirty);
       writeState(state);
       continue;
     }

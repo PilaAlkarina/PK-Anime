@@ -4,8 +4,10 @@ import { trackerJson } from "@/lib/trackers/session";
 import {
   accessTokenFor,
   accountExists,
+  accountUsername,
   getAccountSession,
   hasPassword,
+  isOwner,
   linkedServices,
   listService,
 } from "@/lib/account/server";
@@ -34,7 +36,10 @@ export async function GET(request: NextRequest) {
       signedIn: !!session,
       user: session ? { name: session.user.name, image: session.user.image } : null,
       userId: session?.user.id ?? null,
+      username: session ? accountUsername(session.user.id) : null,
       hasPassword: session ? hasPassword(session.user.id) : false,
+      // The first account, which invites the others
+      isOwner: session ? isOwner(session.user.id) : false,
       links: services.map((s) => ({ id: s.providerId, name: s.name, image: s.image, rowId: s.rowId })),
       // Linked, but its token no longer works (MyAnimeList's dies after a month without use)
       listBroken: !!list && !token,

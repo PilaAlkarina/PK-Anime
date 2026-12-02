@@ -90,6 +90,7 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
   const [codeInput, setCodeInput] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [signInError, setSignInError] = useSignInError();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [tvListening, setTvListening] = useState(true);
   const [text, setText] = useState("");
@@ -445,7 +446,7 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
         ) : (
           <>
             <p className="mt-3 text-zinc-400">
-              Entra en la cuenta del servidor aquí y después pásala a la TV, sin escribir la contraseña con el mando.
+              Entra en tu cuenta aquí y después pásala a la TV, sin escribir la contraseña con el mando.
             </p>
             {account.pk.exists && (
               <form
@@ -453,12 +454,22 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setSignInError(null);
-                  const failed = await accountRequest("sign-in", { password });
+                  const failed = await accountRequest("sign-in", { username, password });
                   if (failed) return setSignInError(failed);
                   setPassword("");
                   refreshAccount();
                 }}
               >
+                <input
+                  aria-label="Usuario"
+                  placeholder="Usuario"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="h-11 w-full px-4 rounded-xl bg-white/10 text-white outline-none focus:ring-2 focus:ring-white"
+                />
                 <input
                   type="password"
                   aria-label="Contraseña"
@@ -468,7 +479,7 @@ export function PhoneRemote({ code: codeParam }: { code: string | null }) {
                   onChange={(e) => setPassword(e.target.value)}
                   className="h-11 flex-1 min-w-0 px-4 rounded-xl bg-white/10 text-white outline-none focus:ring-2 focus:ring-white"
                 />
-                <button type="submit" disabled={!password} className="h-11 px-4 rounded-xl bg-white text-black font-bold disabled:opacity-60">
+                <button type="submit" disabled={!password || !username.trim()} className="h-11 px-4 rounded-xl bg-white text-black font-bold disabled:opacity-60">
                   Entrar
                 </button>
               </form>

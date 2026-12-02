@@ -240,13 +240,16 @@ base64 -w0 pk-anime-tv.p12 > keystore-base64.txt
 
 To build it locally instead, with JDK 17, the Android SDK and Gradle 8.9: `gradle assembleRelease` in `android-tv/`.
 
-### Account and list sync
+### Accounts and list sync
 
-The server has a single account, kept with [Better Auth](https://www.better-auth.com/) in a SQLite file (`data/pk.db`, outside the build folders so deploys and rollbacks keep it; `PK_DB_PATH` moves it). Node's built-in `node:sqlite` runs it, so Node 22.5 or newer is needed and nothing has to be installed. The first visitor makes the account on *Cuenta*, with a password or by signing in with MyAnimeList or AniList; after that nobody else can make one.
+Accounts are kept with [Better Auth](https://www.better-auth.com/) in a SQLite file (`data/pk.db`, outside the build folders so deploys and rollbacks keep it; `PK_DB_PATH` moves it). Node's built-in `node:sqlite` runs it, so Node 22.5 or newer is needed and nothing has to be installed.
 
-- **Library sync.** Signed in, a device keeps its library in step with the account: Mi lista, the watch history, the playback position of every episode, the profiles and the playback settings. The browser's `localStorage` stays the working copy (the library works the same offline and signed out); changes go up a few seconds later, and other devices' changes come down when the library opens, comes back to the front, or every two minutes. A key changed on two devices at once is merged: lists are joined, an episode keeps its latest viewing, and settings keep the last change.
+- **Sign-up is by invitation.** While the server has no accounts, `/login` makes the first one, with a username and password or by signing in with MyAnimeList or AniList. That account runs `/users` (*Cuenta → Usuarios e invitaciones*): invitation links (`/invite/CODE`, with a QR), each making one account within a week, and every account with its linked lists, signed-in devices and last use, to sign it out everywhere or delete it (its synced library goes with it; its MyAnimeList or AniList list stays). Without an invitation nobody can sign up, and signing in with a list account that isn't linked to anyone fails.
+- **Signing in** is at `/login` (`?next=` says where to go after): username and password, or a linked MyAnimeList or AniList account. The app works without signing in, keeping everything on the device. An account made with a list service sets its username and password later, on *Cuenta*.
+
+- **Library sync.** Signed in, a device keeps its library in step with its account: Mi lista, the watch history, the playback position of every episode, the profiles and the playback settings. The browser's `localStorage` stays the working copy (the library works the same offline and signed out); changes go up a few seconds later, and other devices' changes come down when the library opens, comes back to the front, or every two minutes. A key changed on two devices at once is merged: lists are joined, an episode keeps its latest viewing, and settings keep the last change. The first account to sign in on a device takes what the device already had; signing in there with another account afterwards replaces it, so libraries don't mix.
 - **Sessions** last a year from a device's last visit. The TV signs in from a linked phone (*Iniciar sesión en la TV*), so no password is typed with the remote.
-- **MyAnimeList and AniList** are linked to the account once (*Cuenta → Vincular*), and their tokens stay in the database: refreshed in one place, and every six hours the server refreshes any close to expiring, so the link survives weeks without use. Signing in with a linked service also opens the account. Its list merges with the library, and episodes watched past 90% are marked on it. On a TV with several profiles only the first one uses the list unless another is told to (*Usarla en este perfil*), so nobody else's episodes end up on it.
+- **MyAnimeList and AniList** are linked to an account once (*Cuenta → Vincular*), and their tokens stay in the database: refreshed in one place, and every six hours the server refreshes any close to expiring, so the link survives weeks without use. Signing in with a linked service also opens the account. Its list merges with the library, and episodes watched past 90% are marked on it. On a TV with several profiles only the first one uses the list unless another is told to (*Usarla en este perfil*), so nobody else's episodes end up on it.
 
 Configure one service or both; the screens offer only the ones with credentials.
 
@@ -469,10 +472,13 @@ Cookie-authenticated routes for the TV library; they are left out of the open AP
 
 | Endpoint | Purpose |
 | :--- | :--- |
-| `GET /api/tracker/me` | The account on this device (`pk`: whether it exists, its linked services), the list it syncs with and the services configured on the server |
-| `POST /api/account/setup` | `{ name, password }`: makes the server's account, once, and signs in |
-| `POST /api/account/sign-in` | `{ password }`: signs this device in to the account (five wrong tries lock the address for a minute) |
-| `POST /api/account/password` | `{ newPassword, currentPassword? }`: gives the account a password or changes it |
+| `GET /api/tracker/me` | The account on this device (`pk`: username, whether it's the first one, its linked services), the list it syncs with and the services configured on the server |
+| `POST /api/account/register` | `{ username, password, name?, invite? }`: makes an account and signs in; every account but the first needs an invitation |
+| `POST /api/account/sign-in` | `{ username, password }`: signs this device in (five wrong tries lock the address for a minute) |
+| `POST /api/account/password` | `{ newPassword, currentPassword?, username? }`: gives the account a password (and a username, when it has none) or changes it |
+| `GET`, `POST`, `DELETE /api/account/invites` | The first account's invitations: pending ones (with link and QR) and those used or expired in the last month, make one, withdraw one (`{ code }`) |
+| `GET /api/account/invite?code=`, `POST /api/account/invite` | Whether an invitation can be used, who made it and until when; `{ code }` keeps it in a cookie for a sign-up with MyAnimeList or AniList |
+| `GET`, `POST`, `DELETE /api/account/users` | The first account's view of every account; `{ userId }` signs one out everywhere (`POST`) or deletes it (`DELETE`) |
 | `GET /api/library/sync?since={rev}` | The library keys changed after revision `since`, a page at a time |
 | `POST /api/library/sync` | `{ items: [{ key, value, baseRev, updatedAt }] }`: saves the device's changes, merging any key changed elsewhere since `baseRev` |
 | `GET /api/tracker/library` | The whole remote list, with status and score; entries AniList knows come with catalog cards |

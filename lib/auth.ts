@@ -1,8 +1,10 @@
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth, type GenericOAuthConfig } from "better-auth/plugins/generic-oauth";
+import { username } from "better-auth/plugins/username";
 import { generateCodeChallenge, validateAuthorizationCode } from "better-auth/oauth2";
 import { getDb } from "@/lib/db";
+import { consumeInvite, countUsers, inviteFromHeaders, markInviteUsedBy } from "@/lib/account/invites";
 
 const baseURL = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 const clientId = process.env.MAL_CLIENT_ID || "";
@@ -100,13 +102,14 @@ function saveServiceProfile(providerId: string, accountId: string, name: string,
 
 const YEAR = 365 * 24 * 60 * 60;
 
-/** The owner's email when the account starts with a password; MAL or AniList users get theirs above */
-export const OWNER_EMAIL = "owner@pk-anime.invalid";
+/** Better Auth wants an email; accounts made with a username get one that can't receive mail */
+export const usernameEmail = (name: string) => `${name.toLowerCase()}@pk-anime.invalid`;
 
 /**
- * Better Auth on the server's SQLite file (lib/db.ts) with a single account: the first user,
- * made with a password or by signing in with MyAnimeList or AniList, is the only one. List
- * services are linked to it, their tokens stay in the database (refreshed in one place, see
+ * Better Auth on the server's SQLite file (lib/db.ts). The first account (the owner) is made
+ * freely, with a username and password or by signing in with MyAnimeList or AniList; every other
+ * one needs an invitation from the owner (lib/account/invites.ts). List services are linked to
+ * an account, their tokens stay in the database (refreshed in one place, see
  * lib/account/server.ts), and each device keeps a session that lasts a year from its last visit.
  */
 export const auth = betterAuth({
@@ -133,16 +136,24 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        // Only the first one: signing in with a list account that isn't linked then fails
-        // (back on the page as ?error=unable_to_create_user) instead of making a second user
-        async before() {
-          const row = getDb().prepare("SELECT COUNT(*) AS n FROM user").get();
-          return Number(row?.n) > 0 ? false : undefined;
+        // The first account freely, then only with an invitation, used up here. Without one,
+        // signing in with an unlinked list account fails (back on the page as
+        // ?error=unable_to_create_user) instead of making a user
+        async before(_user, context) {
+          if (countUsers() === 0) return;
+          const code = inviteFromHeaders(context?.headers ?? context?.request?.headers);
+          return code && consumeInvite(code) ? undefined : false;
+        },
+        async after(user, context) {
+          const code = inviteFromHeaders(context?.headers ?? context?.request?.headers);
+          if (code) markInviteUsedBy(code, user.id);
         },
       },
     },
   },
   plugins: [
+    // Signing in by username; letters, numbers, dots and underscores, 3 to 30 of them
+    username(),
     genericOAuth({
       // AniList only with credentials: an empty client ID makes its sign-in request fail
       config: [myAnimeList, ...(anilistClientId && anilistClientSecret ? [aniList] : [])],

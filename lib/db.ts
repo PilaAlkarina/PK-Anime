@@ -47,6 +47,16 @@ function open(): SqliteDatabase {
       PRIMARY KEY (user_id, key)
     );
     CREATE INDEX IF NOT EXISTS library_item_rev ON library_item (user_id, rev);
+    -- Sign-up is by invitation once the first account exists: single-use codes the owner makes
+    CREATE TABLE IF NOT EXISTS invite (
+      code TEXT PRIMARY KEY,
+      created_by TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER,
+      -- The account it made, once that account exists
+      used_by TEXT
+    );
     -- Who the linked list account is on its service, saved when it's linked or signed in with
     CREATE TABLE IF NOT EXISTS service_profile (
       provider_id TEXT NOT NULL,

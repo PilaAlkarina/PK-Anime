@@ -1,13 +1,14 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
-import { getAccountSession, hasPassword } from "@/lib/account/server";
+import { accountUsername, getAccountSession, hasPassword } from "@/lib/account/server";
 import { accountError, accountJson, copyCookies, isCrossSite } from "@/lib/account/http";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/account/password { newPassword, currentPassword? }: gives the account a password
- * (made by signing in with MyAnimeList or AniList, it has none) or changes it
+ * POST /api/account/password { newPassword, currentPassword?, username? }: gives the account a
+ * password, and the username to sign in with when it has none (made by signing in with
+ * MyAnimeList or AniList, it has neither), or changes the password
  */
 export async function POST(request: NextRequest) {
   if (isCrossSite(request)) return accountJson({ success: false, error: "Forbidden" }, 403);
@@ -23,6 +24,11 @@ export async function POST(request: NextRequest) {
         returnHeaders: true,
       });
       return copyCookies(result.headers, accountJson({ success: true }));
+    }
+    if (!accountUsername(session.user.id)) {
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      if (!username) return accountJson({ success: false, code: "USERNAME_REQUIRED", error: "username is required" }, 400);
+      await auth.api.updateUser({ body: { username }, headers: request.headers });
     }
     await auth.api.setPassword({ body: { newPassword }, headers: request.headers });
     return accountJson({ success: true });

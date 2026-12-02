@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { auth, authReady } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { countUsers, ownerId } from "./invites";
 import { TRACKERS, type TrackerId } from "@/lib/trackers";
 
 /**
@@ -29,9 +30,22 @@ export async function getAccountSession(request: NextRequest): Promise<AccountSe
   }
 }
 
-/** Whether the account exists yet; until it does, the first sign-in or password creates it */
+/** Whether any account exists yet; until one does, the first sign-up needs no invitation */
 export function accountExists() {
-  return Number(getDb().prepare("SELECT COUNT(*) AS n FROM user").get()?.n) > 0;
+  return countUsers() > 0;
+}
+
+export function accountUsername(userId: string): string | null {
+  const row = getDb().prepare("SELECT username, displayUsername FROM user WHERE id = ?").get(userId);
+  return row?.username ? String(row.displayUsername || row.username) : null;
+}
+
+export const isOwner = (userId: string) => ownerId() === userId;
+
+/** The session when the first account (which runs invitations and users) is signed in */
+export async function getOwnerSession(request: NextRequest): Promise<AccountSession | null> {
+  const session = await getAccountSession(request);
+  return session && isOwner(session.user.id) ? session : null;
 }
 
 export interface LinkedService {

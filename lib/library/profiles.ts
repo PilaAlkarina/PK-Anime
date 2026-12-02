@@ -74,6 +74,11 @@ export function profilesSyncValue() {
   return JSON.stringify({ profiles, removed: removed ?? [] });
 }
 
+/** Back to the single first profile, for another account signing in on this device */
+export function resetProfiles() {
+  write(DEFAULT_STATE, true);
+}
+
 /** Takes the account's profiles, staying on the active one unless it was removed */
 export function applySyncedProfiles(value: string | null) {
   try {

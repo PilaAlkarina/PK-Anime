@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation";
-import { Activity, ChevronRight, KeyRound, Link2, LogOut, Settings, Smartphone, Tv, Unlink, Users } from "lucide-react";
+import { Activity, ChevronRight, KeyRound, Link2, LogIn, LogOut, Settings, Smartphone, Tv, Unlink, UserPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { accountRequest, linkWith, signInWith, useSignInError } from "@/lib/sign-in";
@@ -28,23 +28,25 @@ const INPUT =
   "h-11 w-full max-w-[20rem] px-4 rounded-full bg-ink-3 border-[1.5px] border-line text-white outline-none focus:border-white";
 const SUBMIT = "h-11 px-5 rounded-full bg-white text-black font-bold hover:bg-zinc-200 disabled:opacity-60";
 
-/** Web only: a password, and a name when making the account */
-function PasswordForm({ mode, onDone }: { mode: "setup" | "sign-in" | "set" | "change"; onDone: () => void }) {
-  const [name, setName] = useState("");
+type FormMode = "set" | "change";
+
+/**
+ * Web only, signed in. set: the first password, and a username when there's none (an account
+ * made with a list service); change: the current password and a new one. Signing in and up have
+ * their own pages (/login, /invite/CODE).
+ */
+function PasswordForm({ mode, needsUsername = false, onDone }: { mode: FormMode; needsUsername?: boolean; onDone: () => void }) {
+  const [username, setUsername] = useState("");
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const askUsername = mode === "set" && needsUsername;
 
   const submit = async () => {
     setBusy(true);
     setError(null);
-    const message =
-      mode === "setup"
-        ? await accountRequest("setup", { name, password })
-        : mode === "sign-in"
-          ? await accountRequest("sign-in", { password })
-          : await accountRequest("password", { newPassword: password, currentPassword: current });
+    const message = await accountRequest("password", { newPassword: password, currentPassword: current, username });
     setBusy(false);
     if (message) return setError(message);
     setPassword("");
@@ -52,8 +54,7 @@ function PasswordForm({ mode, onDone }: { mode: "setup" | "sign-in" | "set" | "c
     onDone();
   };
 
-  const label = { setup: "Crear la cuenta", "sign-in": "Entrar", set: "Guardar contraseña", change: "Cambiar" }[mode];
-  const newPassword = mode !== "sign-in";
+  const label = mode === "set" ? "Guardar" : "Cambiar";
   return (
     <form
       className="flex flex-col gap-3 mt-5"
@@ -62,13 +63,16 @@ function PasswordForm({ mode, onDone }: { mode: "setup" | "sign-in" | "set" | "c
         submit();
       }}
     >
-      {mode === "setup" && (
+      {askUsername && (
         <input
-          aria-label="Tu nombre"
-          placeholder="Tu nombre"
-          value={name}
-          maxLength={40}
-          onChange={(e) => setName(e.target.value)}
+          aria-label="Usuario"
+          placeholder="Usuario (para entrar)"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={username}
+          maxLength={30}
+          onChange={(e) => setUsername(e.target.value)}
           className={INPUT}
         />
       )}
@@ -86,14 +90,14 @@ function PasswordForm({ mode, onDone }: { mode: "setup" | "sign-in" | "set" | "c
       <div className="flex flex-wrap gap-3">
         <input
           type="password"
-          aria-label={newPassword ? "Contraseña nueva" : "Contraseña"}
-          placeholder={newPassword ? "Contraseña nueva" : "Contraseña"}
-          autoComplete={newPassword ? "new-password" : "current-password"}
+          aria-label="Contraseña nueva"
+          placeholder="Contraseña nueva"
+          autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           className={INPUT}
         />
-        <button type="submit" disabled={busy || !password} className={SUBMIT}>
+        <button type="submit" disabled={busy || !password || (askUsername && !username.trim())} className={SUBMIT}>
           {busy ? "…" : label}
         </button>
       </div>
@@ -116,47 +120,82 @@ function Avatar({ user }: { user: { name: string; image: string | null } }) {
   );
 }
 
-/** Signed out: make the account (once per server) or sign in to it */
+/**
+ * Signed out. Web: off to the sign-in page, which also makes the first account; sign-ups come from
+ * invitation links. TV: the list services or the linked phone, since typing is slow with a remote.
+ */
 function SignedOut({ account }: { account: Account }) {
   const isTv = useIsTv();
   const reveal = useRevealOnFocus();
   const [signInError, setSignInError] = useSignInError();
-  const { exists } = account.pk;
+
+  if (!isTv) {
+    return (
+      <>
+        <p className="max-w-[60rem] text-base leading-relaxed text-zinc-300">
+          {account.pk.exists
+            ? "Entra en tu cuenta para guardar lo que ves y tenerlo igual en todos tus dispositivos."
+            : "Este servidor aún no tiene cuentas. Crea la primera: será la que invite a las demás."}
+        </p>
+        <Link
+          href="/login?next=/account"
+          className="inline-flex items-center h-12 mt-6 px-7 rounded-full bg-brand text-black font-black shadow-hard active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+        >
+          <LogIn className="w-5 h-5 mr-2" aria-hidden /> {account.pk.exists ? "Entrar" : "Crear la primera cuenta"}
+        </Link>
+        <p className="mt-4 max-w-[60rem] text-sm text-zinc-500">¿Sin cuenta? Las cuentas son por invitación.</p>
+      </>
+    );
+  }
 
   return (
     <>
-      <p className="max-w-[60rem] text-base leading-relaxed text-zinc-300 tv:text-2xl">
-        {exists
-          ? "Entra en la cuenta de este servidor para guardar lo que ves y tenerlo igual en todos tus dispositivos."
-          : "Este servidor aún no tiene cuenta. Créala con una contraseña o entrando con tu lista; la otra forma se añade después."}
+      <p className="max-w-[60rem] text-2xl leading-relaxed text-zinc-300">
+        Entra en tu cuenta para guardar lo que ves y tenerlo igual en todos tus dispositivos.
       </p>
-      {isTv && (
-        <p className="mt-3 max-w-[60rem] text-xl text-zinc-500">Es más cómodo desde el móvil: vincúlalo abajo y entra desde allí.</p>
-      )}
-      {!isTv && <PasswordForm mode={exists ? "sign-in" : "setup"} onDone={() => refreshAccount()} />}
-      {account.providers.length > 0 && (
-        <FocusGroup className="flex flex-wrap mt-6 tv:mt-8" onFocusInside={(node) => reveal(node)}>
+      <p className="mt-3 max-w-[60rem] text-xl text-zinc-500">
+        Es más cómodo desde el móvil: vincúlalo abajo, entra allí y pasa la sesión a la TV.
+      </p>
+      {account.pk.exists && account.providers.length > 0 && (
+        <FocusGroup className="flex flex-wrap mt-8" onFocusInside={(node) => reveal(node)}>
           {account.providers.map((provider) => (
             <FocusButton
               key={provider.id}
-              variant={isTv ? "primary" : "secondary"}
+              variant="primary"
               className="mr-4"
               onSelect={async () => {
                 setSignInError(null);
                 setSignInError(await signInWith(provider.id, "/account"));
               }}
             >
-              {isTv ? `Entrar con ${provider.name} en la TV` : `Entrar con ${provider.name}`}
+              Entrar con {provider.name} en la TV
             </FocusButton>
           ))}
         </FocusGroup>
       )}
       {signInError && (
-        <p role="alert" className="mt-4 max-w-[60rem] text-base leading-relaxed text-red-400 tv:mt-6 tv:text-2xl">
+        <p role="alert" className="mt-6 max-w-[60rem] text-2xl leading-relaxed text-red-400">
           {signInError}
         </p>
       )}
     </>
+  );
+}
+
+/** The first account's way to Usuarios: invitations and the other accounts */
+function UsersLink() {
+  return (
+    <Link
+      href="/users"
+      className="flex items-center gap-4 mt-10 p-4 rounded-2xl bg-zinc-950 border border-zinc-900 hover:bg-zinc-900 max-w-[34rem]"
+    >
+      <UserPlus className="w-6 h-6 flex-shrink-0 text-zinc-300" aria-hidden />
+      <span className="flex flex-col flex-1 min-w-0">
+        <span className="font-semibold">Usuarios e invitaciones</span>
+        <span className="text-sm text-zinc-400">Invita a alguien, o mira y gestiona las cuentas del servidor</span>
+      </span>
+      <ChevronRight className="w-5 h-5 text-zinc-500" aria-hidden />
+    </Link>
   );
 }
 
@@ -258,15 +297,18 @@ function AccountSection() {
   if (!account) return <p className="text-lg text-zinc-500 tv:text-2xl">Cargando…</p>;
   if (!account.pk.signedIn || !account.pk.user) return <SignedOut account={account} />;
 
-  const { user, hasPassword } = account.pk;
+  const { user, hasPassword, username, isOwner } = account.pk;
   return (
     <div className="flex flex-wrap items-start gap-5 tv:flex-nowrap tv:gap-0">
       <Avatar user={user} />
       <div className="flex-1 min-w-[14rem] tv:ml-8">
         <p className="text-xl font-bold tv:text-3xl">{user.name}</p>
+        {username && username.toLowerCase() !== user.name.toLowerCase() && (
+          <p className="text-sm text-zinc-500 tv:text-lg">@{username}</p>
+        )}
         <p className="mt-1 text-[0.95rem] text-zinc-400 tv:text-xl">
-          Cuenta de este servidor · el historial, el progreso de cada episodio, Mi lista y los perfiles se guardan
-          aquí y se comparten entre tus dispositivos
+          Tu cuenta en este servidor · el historial, el progreso de cada episodio, Mi lista y los perfiles se
+          guardan aquí y se comparten entre tus dispositivos
         </p>
         <FocusGroup className="flex flex-wrap gap-y-3 mt-5 tv:mt-6" onFocusInside={(node) => reveal(node)}>
           <FocusButton className="mr-4" onSelect={() => authClient.signOut().finally(() => refreshAccount())}>
@@ -280,12 +322,15 @@ function AccountSection() {
         </FocusGroup>
         {!isTv && !hasPassword && (
           <>
-            <p className="mt-6 text-[0.95rem] text-zinc-400">Ponle una contraseña para poder entrar sin tu lista.</p>
-            <PasswordForm mode="set" onDone={() => refreshAccount()} />
+            <p className="mt-6 text-[0.95rem] text-zinc-400">
+              Ponle {username ? "una contraseña" : "un usuario y una contraseña"} para poder entrar sin tu lista.
+            </p>
+            <PasswordForm mode="set" needsUsername={!username} onDone={() => refreshAccount()} />
           </>
         )}
         {!isTv && hasPassword && changingPassword && <PasswordForm mode="change" onDone={() => setChangingPassword(false)} />}
         <ListServices account={account} />
+        {isOwner && !isTv && <UsersLink />}
       </div>
     </div>
   );
