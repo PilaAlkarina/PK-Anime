@@ -23,14 +23,18 @@ export interface SqliteDatabase {
 }
 
 const DB_PATH = process.env.PK_DB_PATH || path.join(process.cwd(), "data", "pk.db");
+// `next build` loads the routes in several processes at once to collect page data: they get a
+// database of their own in memory, so none of them creates or locks the real file
+const BUILDING = process.env.NEXT_PHASE === "phase-production-build";
 
 function open(): SqliteDatabase {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  if (!BUILDING) fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   // Loaded at run time: node:sqlite is newer than the bundler's list of Node built-ins
   const getBuiltin = (process as unknown as { getBuiltinModule(id: string): any }).getBuiltinModule;
   const { DatabaseSync } = getBuiltin("node:sqlite");
-  const db: SqliteDatabase = new DatabaseSync(DB_PATH);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+  const db: SqliteDatabase = new DatabaseSync(BUILDING ? ":memory:" : DB_PATH);
+  // The wait first: switching to WAL needs the file to itself, and dev and serve may share it
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(`
     -- One row per synced storage key ("pk_library_history", "anime_progress:ani:1535:4::abc12"...);
     -- value null once deleted. rev grows with every write, for "what changed since"
